@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotel Management</title>
+<style>
+  body { font-family: Verdana, sans-serif; font-size: 14px; margin: 0; background: #eef3f4; color: #14323a; }
+  header { background: #14525e; color: #fff; padding: 20px 32px; }
+  h1 { font-family: Georgia, serif; margin: 0; }
+  main { max-width: 960px; margin: auto; padding: 16px; }
+  h2 { font-family: Georgia, serif; margin-top: 32px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  label { display: grid; gap: 4px; }
+  input, select, button { font: inherit; padding: 8px; border: 1px solid #9bb5bb; border-radius: 4px; }
+  button { background: #14525e; color: #fff; cursor: pointer; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #d5e2e5; }
+  tr.changed { background: #fff3c4; }
+  #message { position: sticky; top: 0; padding: 10px; background: #fff3c4; }
+  #message:empty { display: none; }
+</style>
+</head>
+<body>
+<header><h1>Hotel Management System</h1></header>
+<main>
+  <p id="message" role="status"></p>
+
+  <label>Hotel <select id="hotel"><option value="">All hotels</option></select></label>
+
+  <h2>New customer</h2>
+  <form data-url="/api/customers">
+    <label>Full name <input name="full_name" maxlength="150" required></label>
+    <label>Email <input type="email" name="email" maxlength="150" required></label>
+    <label>Phone <input name="phone" maxlength="30" required></label>
+    <button>Add customer</button>
+  </form>
+
+  <h2>New reservation</h2>
+  <form data-url="/api/reservations">
+    <label>Customer <select name="customer_id" id="customers"></select></label>
+    <label>Room <select name="room_id" id="roomSelect"></select></label>
+    <label>Check-in <input type="date" name="check_in" required></label>
+    <label>Check-out <input type="date" name="check_out" required></label>
+    <label>Guests <input type="number" name="guest_count" min="1" value="1" required></label>
+    <button>Create reservation</button>
+  </form>
+
+  <h2>Add payment</h2>
+  <form data-url="/api/payments">
+    <label>Reservation ID <input type="number" name="reservation_id" min="1" required></label>
+    <label>Amount <input type="number" name="amount" min="1" step="0.01" required></label>
+    <label>Method <select name="payment_method"><option>Credit Card</option><option>Cash</option><option>Bank Transfer</option></select></label>
+    <button>Add payment</button>
+  </form>
+
+  <h2>Reservations</h2>
+  <div class="scroll"><table id="reservations"></table></div>
+  <h2>Payments</h2>
+  <div class="scroll"><table id="payments"></table></div>
+  <h2>Customers</h2>
+  <div class="scroll"><table id="customerTable"></table></div>
+  <h2>Rooms</h2>
+  <div class="scroll"><table id="rooms"></table></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+
+async function api(url, body) {
+  const res = await fetch(url, body && {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+// Builds a table from any query result; action adds an optional button per row
+const seen = {}; // rows from the previous load, per table
+
+function fill(table, allRows, action, mark) {
+  const before = seen[table.id];
+  seen[table.id] = new Set(allRows.map(r => JSON.stringify(r)));
+  const rows = allRows.filter(r => !$('hotel').value || !r.hotel_name || r.hotel_name === $('hotel').value);
+  table.replaceChildren();
+  if (!rows.length) return;
+  const head = table.insertRow();
+  Object.keys(rows[0]).forEach(k => head.appendChild(document.createElement('th')).textContent = k.replaceAll('_', ' '));
+  rows.forEach(row => {
+    const tr = table.insertRow();
+    if (mark && before && !before.has(JSON.stringify(row))) tr.className = 'changed';
+    Object.values(row).forEach(v => tr.insertCell().textContent = String(v).replace('T00:00:00.000Z', ''));
+    if (action) action(row, tr.insertCell());
+  });
+}
+
+async function send(url, body) {
+  try {
+    $('message').textContent = (await api(url, body)).message;
+    await load(true);
+  } catch (err) {
+    $('message').textContent = err.message;
+  }
+}
+
+async function load(mark) {
+  fill($('reservations'), await api('/api/reservations'), (row, cell) => {
+    if (row.status !== 'Checked-In') return;
+    const button = cell.appendChild(document.createElement('button'));
+    button.textContent = 'Check out';
+    button.onclick = () => send('/api/checkout', { reservation_id: row.reservation_id });
+  }, mark);
+  fill($('payments'), await api('/api/payments'), null, mark);
+  fill($('rooms'), await api('/api/rooms'), null, mark);
+  const customers = await api('/api/customers');
+  fill($('customerTable'), customers, null, mark);
+  $('customers').replaceChildren(...customers.map(c => new Option(c.full_name, c.customer_id)));
+}
+
+async function start() {
+  const options = await api('/api/options');
+  const showRooms = () => $('roomSelect').replaceChildren(...options.rooms
+    .filter(r => !$('hotel').value || r.hotel === $('hotel').value)
+    .map(r => new Option(r.name, r.id)));
+  new Set(options.rooms.map(r => r.hotel)).forEach(h => $('hotel').add(new Option(h)));
+  $('hotel').onchange = () => { showRooms(); load(); };
+  showRooms();
+  await load();
+}
+
+document.querySelectorAll('form').forEach(form => form.onsubmit = e => {
+  e.preventDefault();
+  send(form.dataset.url, Object.fromEntries(new FormData(form)));
+});
+start().catch(err => $('message').textContent = err.message);
+</script>
+</body>
+</html>
