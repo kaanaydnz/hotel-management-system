@@ -1,6 +1,0 @@
-{
-  "name": "hotel-web",
-  "private": true,
-  "scripts": { "start": "node --env-file=.env server.js" },
-  "dependencies": { "express": "^4.21.2", "mssql": "^11.0.1" }
-}
